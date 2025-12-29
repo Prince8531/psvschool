@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>นิทรรศการพระราชกรณียกิจ: แผนที่ประเทศไทย</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;600;700&family=Chakra+Petch:wght@300;400;700&display=swap" rel="stylesheet">
+    
+    <!-- Leaflet JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- MediaPipe -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --royal-gold: #fbbf24;
+            --royal-bg: #050505;
+        }
+        body {
+            font-family: 'Sarabun', sans-serif;
+            background: var(--royal-bg);
+            color: white;
+            margin: 0;
+            overflow: hidden;
+            height: 100vh;
+        }
+        .header-font { font-family: 'Chakra Petch', sans-serif; }
+        
+        #map {
+            position: absolute;
+            inset: 0;
+            z-index: 1;
+            background: #080808;
+            transition: filter 0.5s ease;
+        }
+
+        .side-open #map {
+            filter: blur(12px) brightness(0.2);
+        }
+
+        .leaflet-container { background: #080808 !important; }
+        .leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%); opacity: 0.3; }
+
+        .cursor {
+            width: 30px; height: 30px;
+            border: 2px solid var(--royal-gold);
+            border-radius: 50%;
+            position: fixed;
+            pointer-events: none;
+            z-index: 9999;
+            transform: translate(-50%, -50%);
+            display: none;
+            background: rgba(251, 191, 36, 0.1);
+            backdrop-filter: blur(2px);
+            transition: width 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275), 
+                        height 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275), 
+                        background-color 0.2s;
+        }
+        .cursor.pinching { width: 14px; height: 14px; background: #10b981; border-color: #fff; box-shadow: 0 0 15px #10b981; }
+        .cursor.scrolling { background: #3b82f6; border-color: #fff; width: 22px; height: 22px; box-shadow: 0 0 15px #3b82f6; }
+
+        .side-panel {
+            position: fixed; right: 0; top: 0; bottom: 0; width: 650px;
+            background: linear-gradient(to right, rgba(10,10,10,0.98), #000);
+            border-left: 1px solid rgba(251, 191, 36, 0.2);
+            transform: translateX(100%);
+            transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+            z-index: 1000;
+            display: flex; flex-direction: column;
+            padding: 40px;
+        }
+        .side-panel.active { transform: translateX(0); }
+
+        .detail-view {
+            position: absolute; inset: 0; background: #000; z-index: 1100;
+            padding: 40px; transform: translateY(100%);
+            transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+            overflow-y: hidden;
+        }
+        .detail-view.active { transform: translateY(0); }
+
+        .scroll-container {
+            height: 100%;
+            overflow-y: auto;
+            scroll-behavior: auto;
+        }
+
+        .back-btn {
+            padding: 8px 16px; border: 1px solid var(--royal-gold);
+            color: var(--royal-gold); border-radius: 20px;
+            cursor: pointer; transition: 0.3s; font-size: 0.75rem;
+            width: fit-content; margin-bottom: 20px;
+        }
+        .back-btn:hover, .back-btn.highlight { background: var(--royal-gold); color: black; box-shadow: 0 0 15px rgba(251,191,36,0.3); }
+
+        .project-card {
+            background: rgba(255,255,255,0.02);
+            border: 1px solid rgba(251, 191, 36, 0.05);
+            padding: 24px; border-radius: 16px;
+            cursor: pointer; transition: 0.3s;
+        }
+        .project-card:hover, .project-card.highlight { border-color: var(--royal-gold); background: rgba(251, 191, 36, 0.08); transform: scale(1.02); }
+
+        .quiz-option {
+            width: 100%; text-align: left; padding: 18px; margin-top: 12px;
+            background: rgba(255,255,255,0.04); border-radius: 12px;
+            border: 1px solid transparent; cursor: pointer; transition: all 0.2s;
+        }
+        .quiz-option.highlight { background: rgba(255,255,255,0.08); border-color: rgba(251,191,36,0.3); }
+        .quiz-option.correct { background: #064e3b; border-color: #10b981; color: white; }
+        .quiz-option.wrong { background: #7f1d1d; border-color: #ef4444; color: white; }
+
+        .loading-screen {
+            position: fixed; inset: 0; background: #000; z-index: 10000;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+        }
+        
+        .custom-scrollbar::-webkit-scrollbar { width: 3px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: var(--royal-gold); border-radius: 10px; }
+    </style>
+</head>
+<body class="bg-black">
+
+    <div id="loading" class="loading-screen">
+        <div class="w-16 h-16 border-4 border-amber-400/20 border-t-amber-400 rounded-full animate-spin mb-6"></div>
+        <p class="header-font text-amber-400 tracking-[0.4em] text-xs uppercase">Initialising Archive Intelligence</p>
+    </div>
+
+    <div id="cursor" class="cursor"></div>
+
+    <div class="fixed top-10 left-10 z-50 pointer-events-none">
+        <h1 class="header-font text-4xl font-bold text-amber-400 uppercase tracking-tighter mb-1">พระราชกรณียกิจจดหมายเหตุ</h1>
+        <p class="text-white/30 text-[10px] tracking-[0.4em] font-medium">ROYAL GEOSPATIAL ARCHIVE | DIGITAL EXHIBITION</p>
+    </div>
+
+    <div id="map"></div>
+
+    <div id="side-panel" class="side-panel">
+        <div id="close-panel" class="back-btn header-font">← BACK TO MAP</div>
+        <h2 id="region-name" class="header-font text-5xl text-amber-400 font-bold mb-3"></h2>
+        <p class="text-white/20 text-[10px] mb-10 uppercase tracking-[0.3em]">Selected Regional Repository</p>
+        <div id="project-list" class="space-y-5 overflow-y-auto pr-2 custom-scrollbar scroll-container"></div>
+    </div>
+
+    <div id="detail-view" class="detail-view">
+        <div class="h-full flex flex-col">
+            <div id="close-detail" class="back-btn header-font shrink-0">← BACK TO LIST</div>
+            <div id="detail-scroll" class="scroll-container custom-scrollbar flex-1 pb-20">
+                <div id="detail-content" class="max-w-4xl mx-auto pt-10"></div>
+            </div>
+        </div>
+    </div>
+
+    <video id="input_video" style="display:none"></video>
+
+    <script>
+        // Data and Content - Expanded for R9 and the Queen Mother
+        const contentData = {
+            'north': { name: "ภาคเหนือ", coords: [18.7883, 98.9853], projects: [
+                { id: 'royal_project', title: "มูลนิธิโครงการหลวง", short: "การแก้ปัญหาปลูกฝิ่นและไร่เลื่อนลอยอย่างยั่งยืน", icon: "⛰️", full: "พระราชดำริในรัชกาลที่ 9 เมื่อปี พ.ศ. 2512 เริ่มจากการเสด็จฯ ไปทอดพระเนตรชีวิตชาวเขายังดอยปุย ทรงพบว่าชาวเขาปลูกฝิ่นและทำไร่เลื่อนลอย จึงทรงพระกรุณาโปรดเกล้าฯ ให้จัดตั้งโครงการเพื่อส่งเสริมการปลูกพืชเมืองหนาวแทนฝิ่น เช่น สตรอว์เบอร์รี พีช และพรรณไม้ดอก ซึ่งนอกจากจะสร้างรายได้แล้ว ยังช่วยรักษาป่าต้นน้ำของประเทศไทยไว้ได้อย่างดีเยี่ยม นอกจากนี้ยังขยายผลเป็นสถานีเกษตรหลวงหลายแห่งเพื่อเป็นศูนย์เรียนรู้ถาวรแก่ประชาชน", quiz: { q: "เป้าหมายที่สำคัญที่สุดของ 'โครงการหลวง' คืออะไร?", options: ["เพื่อส่งออกกาแฟไปทั่วโลก", "เพื่อหยุดการปลูกฝิ่นและรักษาป่าต้นน้ำ", "เพื่อสร้างรีสอร์ทบนดอย", "เพื่อทำเหมืองแร่บนภูเขา"], answer: 1 } },
+                { id: 'silpacheep_north', title: "งานศิลปาชีพผ้าทอมือ", short: "การสืบสานภูมิปัญญาผ้าไทยโดยพระพันปีหลวง", icon: "🧵", full: "สมเด็จพระนางเจ้าสิริกิติ์ พระบรมราชินีนาถ พระบรมราชชนนีพันปีหลวง ทรงมีพระราชดำริให้ฟื้นฟูการทอผ้าพื้นเมืองของภาคเหนือ เช่น ผ้าไหมยกดอกลำพูน และผ้าทอตีนจก โดยทรงจัดตั้งกลุ่มศิลปาชีพเพื่อให้ชาวบ้านมีรายได้เสริมในช่วงว่างเว้นจากการเกษตร ทรงส่งเสริมคุณภาพการผลิตและการตลาดจนผ้าไทยกลายเป็นสินค้าพรีเมียมระดับโลก", quiz: { q: "พระพันปีหลวงทรงส่งเสริมงานศิลปาชีพเพื่อวัตถุประสงค์ใด?", options: ["เพื่อให้ชาวบ้านมีรายได้เสริม", "เพื่อนำผ้าไปขายให้ต่างชาติเท่านั้น", "เพื่อสร้างโรงงานอุตสาหกรรมขนาดใหญ่", "เพื่อยกเลิกการทำเกษตร"], answer: 0 } },
+                { id: 'huai_hong_khrai', title: "ศูนย์ศึกษาการพัฒนาห้วยฮ่องไคร้", short: "การพัฒนาป่าต้นน้ำด้วยทฤษฎีอ่างพวง", icon: "💧", full: "โครงการตามพระราชดำริในรัชกาลที่ 9 ที่เน้นการ 'ปลูกป่าโดยไม่ต้องปลูก' และการสร้างฝายต้นน้ำ (Check Dam) เพื่อสร้างความชุ่มชื้นในดิน การทำระบบชลประทานอ่างพวงช่วยกระจายน้ำสู่พื้นที่การเกษตรอย่างมีประสิทธิภาพสูงสุดบนพื้นที่ภูเขา", quiz: { q: "ทฤษฎีอ่างพวงใช้เพื่อวัตถุประสงค์ใด?", options: ["การผลิตไฟฟ้า", "การกระจายน้ำสู่พื้นที่เกษตรกรรม", "การประมงน้ำจืด", "การป้องกันน้ำเค็ม"], answer: 1 } }
+            ]},
+            'isaan': { name: "ภาคอีสาน", coords: [16.4322, 102.8236], projects: [
+                { id: 'rainmaking', title: "โครงการพระราชดำริ 'ฝนหลวง'", short: "เทคโนโลยีแก้ปัญหาภัยแล้งจากฟากฟ้า", icon: "🌧️", full: "เกิดจากพระราชดำริของรัชกาลที่ 9 เมื่อครั้งเสด็จฯ ไปภาคอีสานในปี 2498 และทรงเห็นความแห้งแล้งของดิน ทรงใช้เวลาวิจัยกว่า 14 ปี จนเกิดเทคนิคการดัดแปรสภาพอากาศด้วยการโปรยสารเคมีเพื่อให้เมฆกลั่นตัวเป็นฝน ช่วยบรรเทาภัยแล้งให้แก่พื้นที่เกษตรกรรมทั่วประเทศ โดยมี 'ตำราฝนหลวงพระราชทาน' เป็นคู่มือหลัก", quiz: { q: "รัชกาลที่ 9 ทรงใช้เวลาวิจัยเทคนิคฝนหลวงนานกี่ปี?", options: ["5 ปี", "14 ปี", "20 ปี", "2 ปี"], answer: 1 } },
+                { id: 'pa_rak_nam', title: "โครงการป่ารักน้ำ", short: "พระราชดำริ 'พระเจ้าอยู่หัวเป็นน้ำ ฉันจะเป็นป่า'", icon: "🌳", full: "สมเด็จพระพันปีหลวงทรงมีพระราชดำริให้ชาวบ้านอยู่ร่วมกับป่าอย่างเกื้อกูลกัน ทรงเริ่มที่หมู่บ้านถ้ำติ้ว จังหวัดสกลนคร ทรงรณรงค์ให้หยุดการตัดไม้ทำลายป่าและหันมาปลูกป่าทดแทน เพื่อให้ป่าเป็นแหล่งซับน้ำและแหล่งอาหาร ทรงกล่าวว่า 'ถ้าพระเจ้าอยู่หัวเป็นน้ำ ฉันจะเป็นป่า ป่าที่ถวายความจงรักภักดีต่อน้ำ'", quiz: { q: "โครงการป่ารักน้ำเน้นการส่งเสริมเรื่องใด?", options: ["การทำเหมืองไม้", "การให้คนอยู่ร่วมและรักษาป่า", "การสร้างเขื่อนคอนกรีต", "การปลูกพืชเชิงเดี่ยว"], answer: 1 } },
+                { id: 'phu_phan', title: "ศูนย์ศึกษาการพัฒนาภูพาน", short: "แหล่งรวมนวัตกรรมเกษตรภาคอีสาน", icon: "🐄", full: "เป็น 'พิพิธภัณฑ์ธรรมชาติที่มีชีวิต' ที่ศึกษาการแก้ปัญหาดินเลวและน้ำน้อยในภาคอีสาน ทรงส่งเสริมการเลี้ยงโคเนื้อลูกผสมภูพาน การทำเกษตรผสมผสาน และการปลูกข้าวไร่ เพื่อความมั่นคงทางอาหารของราษฎร", quiz: { q: "ศูนย์ฯ ภูพานมีจุดเด่นในเรื่องใด?", options: ["การทำอุตสาหกรรมหนัก", "การพัฒนาการเกษตรบนสภาพดินเลว", "การขุดเจาะน้ำมัน", "การท่องเที่ยวชายทะเล"], answer: 1 } }
+            ]},
+            'central': { name: "ภาคกลาง", coords: [13.7367, 100.5231], projects: [
+                { id: 'kaem_ling', title: "โครงการแก้มลิง", short: "การบริหารจัดการน้ำท่วมตามหลักธรรมชาติ", icon: "🐵", full: "ทรงได้แรงบันดาลใจจากการสังเกตลิงที่อมกล้วยไว้ในกระพุ้งแก้ม ทรงใช้แนวคิดนี้สร้างพื้นที่พักน้ำเพื่อกักน้ำหลากในช่วงฤดูฝนไม่ให้ท่วมกรุงเทพฯ และปริมณฑล และระบายออกเมื่อน้ำทะเลลดลง เป็นตัวอย่างการแก้ปัญหาวิศวกรรมโดยอิงธรรมชาติ", quiz: { q: "หลักการสำคัญของโครงการแก้มลิงคืออะไร?", options: ["การสร้างกำแพงกั้นน้ำ", "การกักเก็บน้ำพักไว้แล้วค่อยระบายออก", "การเปลี่ยนทางแม่น้ำ", "การผลิตไฟฟ้าจากน้ำ"], answer: 1 } },
+                { id: 'chaipattana', title: "กังหันน้ำชัยพัฒนา", short: "สิ่งประดิษฐ์เพื่อการบำบัดน้ำเสีย", icon: "🎡", full: "สิ่งประดิษฐ์ในรัชกาลที่ 9 ที่ได้รับสิทธิบัตรระดับสากล ใช้ระบบเติมอากาศลงในน้ำเพื่อบำบัดน้ำเสียด้วยวิธีธรรมชาติ ราคาประหยัดและดูแลรักษาง่าย ถูกนำไปติดตั้งในแหล่งน้ำเสียทั่วประเทศและต่างประเทศ", quiz: { q: "กังหันน้ำชัยพัฒนามีหน้าที่หลักคืออะไร?", options: ["ผลิตกระแสไฟฟ้า", "เติมอากาศเพื่อบำบัดน้ำเสีย", "วิดน้ำเข้านา", "ทำให้น้ำเย็นลง"], answer: 1 } },
+                { id: 'vetiver', title: "โครงการหญ้าแฝก", short: "กำแพงธรรมชาติป้องกันการชะล้างพังทลายของดิน", icon: "🌱", full: "ทรงนำหญ้าแฝกซึ่งเป็นพืชพื้นบ้านมาใช้วิจัยเพื่อป้องกันการพังทลายของหน้าดิน รากที่ลึกและแข็งแรงของหญ้าแฝกช่วยยึดดินและกักเก็บความชุ่มชื้นได้อย่างดีเยี่ยม เป็น 'กำแพงที่มีชีวิต' ที่ยั่งยืน", quiz: { q: "ทำไมหญ้าแฝกถึงช่วยป้องกันการพังทลายของดินได้?", options: ["มีใบใหญ่กันฝน", "มีระบบรากที่ลึกและแผ่กระจาย", "มีสารเคมีที่ทำให้ดินแข็ง", "เติบโตเร็วบนก้อนหิน"], answer: 1 } }
+            ]},
+            'south': { name: "ภาคใต้", coords: [7.1899, 100.5954], projects: [
+                { id: 'klaeng_din', title: "โครงการแกล้งดิน", short: "การแก้ปัญหาดินเปรี้ยวจัดเพื่อให้ปลูกข้าวได้", icon: "🌾", full: "ทรงวิจัยที่ศูนย์ศึกษาการพัฒนาพิกุลทอง จังหวัดนราธิวาส เพื่อแก้ปัญหาดินที่มีความเป็นกรดสูง ทรงใช้เทคนิค 'แกล้งดิน' โดยทำให้ดินแห้งและเปียกสลับกันเพื่อกระตุ้นให้สารไพไรต์ทำปฏิกิริยากับออกซิเจนจนเปรี้ยวสุดขีด แล้วค่อยล้างออกด้วยน้ำจนเป็นดินดี", quiz: { q: "โครงการแกล้งดินถูกคิดค้นขึ้นเพื่อแก้ปัญหาดินชนิดใด?", options: ["ดินเค็ม", "ดินเปรี้ยว", "ดินทรายจัด", "ดินร่วนซุย"], answer: 1 } },
+                { id: 'pikun_thong', title: "ศูนย์ศึกษาการพัฒนาพิกุลทอง", short: "ต้นแบบการพัฒนาพื้นที่พรุ", icon: "🛖", full: "พื้นที่ภาคใต้มีลักษณะเป็นป่าพรุที่มีน้ำท่วมขังและดินมีปัญหา ศูนย์นี้จึงเน้นการศึกษาเทคนิคการระบายน้ำ การปรับปรุงดิน และการส่งเสริมอาชีพประมงและหัตถกรรมให้แก่ชาวไทยมุสลิมในพื้นที่", quiz: { q: "ศูนย์ฯ พิกุลทองเน้นแก้ปัญหาพื้นที่ลักษณะใด?", options: ["ภูเขาสูง", "พื้นที่ป่าพรุ", "เกาะร้าง", "ทะเลทราย"], answer: 1 } }
+            ]}
+        };
+
+        // Map Setup
+        const map = L.map('map', { zoomControl: false, scrollWheelZoom: false, doubleClickZoom: false }).setView([13.7367, 100.5231], 6);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+        Object.keys(contentData).forEach(key => {
+            const region = contentData[key];
+            L.circleMarker(region.coords, { radius: 15, fillColor: "#fbbf24", color: "#fff", weight: 2, fillOpacity: 0.8 })
+                .addTo(map)
+                .bindTooltip(region.name, { permanent: true, direction: 'bottom', className: 'header-font bg-black/80 border border-amber-400/50 text-amber-400 px-2 rounded-full text-xs' })
+                .on('click', () => openPanel(key));
+        });
+
+        const cursor = document.getElementById('cursor');
+        const sidePanel = document.getElementById('side-panel');
+        const detailView = document.getElementById('detail-view');
+        const detailScroll = document.getElementById('detail-scroll');
+        const projectList = document.getElementById('project-list');
+        
+        let currentRegionKey = null;
+        let cooldown = false;
+
+        // --- SMOOTH HAND TRACKING STATE ---
+        let isPinching = false;
+        let pinchStartTime = 0;
+        let lastRawY = 0;
+        let smoothY = 0;
+        const SMOOTHING_FACTOR = 0.35;
+        const SCROLL_MULTIPLIER = 1.6; // Slightly increased for longer content
+        const PINCH_THRESHOLD = 0.045;
+
+        function onResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                document.getElementById('loading').style.display = 'none';
+                const landmarks = results.multiHandLandmarks[0];
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+
+                const rawX = (1 - indexTip.x) * window.innerWidth;
+                const rawY = indexTip.y * window.innerHeight;
+
+                if (!smoothY) smoothY = rawY;
+                smoothY = (rawY * SMOOTHING_FACTOR) + (smoothY * (1 - SMOOTHING_FACTOR));
+
+                cursor.style.display = 'block';
+                cursor.style.left = `${rawX}px`;
+                cursor.style.top = `${smoothY}px`;
+
+                const dist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+                const currentlyPinching = dist < PINCH_THRESHOLD;
+
+                if (currentlyPinching) {
+                    if (!isPinching) {
+                        isPinching = true;
+                        lastRawY = rawY;
+                        pinchStartTime = Date.now();
+                        cursor.classList.add('pinching');
+                    } else {
+                        const deltaY = lastRawY - rawY;
+                        if (Math.abs(deltaY) > 1.2) {
+                            if (detailView.classList.contains('active')) {
+                                detailScroll.scrollTop += deltaY * SCROLL_MULTIPLIER;
+                                cursor.classList.add('scrolling');
+                            } else if (sidePanel.classList.contains('active')) {
+                                projectList.scrollTop += deltaY * SCROLL_MULTIPLIER;
+                                cursor.classList.add('scrolling');
+                            }
+                        }
+                        lastRawY = rawY;
+                    }
+                } else {
+                    if (isPinching) {
+                        const duration = Date.now() - pinchStartTime;
+                        if (duration < 250) { handleInteraction(rawX, smoothY); }
+                        isPinching = false;
+                        cursor.classList.remove('pinching', 'scrolling');
+                    }
+                }
+                
+                const el = document.elementFromPoint(rawX, smoothY);
+                document.querySelectorAll('.back-btn, .project-card, .quiz-option').forEach(i => i.classList.remove('highlight'));
+                const hoverTarget = el?.closest('.back-btn') || el?.closest('.project-card') || el?.closest('.quiz-option');
+                if (hoverTarget) hoverTarget.classList.add('highlight');
+            } else {
+                cursor.style.display = 'none';
+            }
+        }
+
+        function handleInteraction(x, y) {
+            if (cooldown) return;
+            const el = document.elementFromPoint(x, y);
+            
+            if (el?.id === 'close-panel') {
+                sidePanel.classList.remove('active');
+                document.body.classList.remove('side-open');
+                triggerCooldown();
+            } else if (el?.id === 'close-detail') {
+                detailView.classList.remove('active');
+                triggerCooldown();
+            } else if (el?.closest('.project-card')) {
+                const projId = el.closest('.project-card').getAttribute('data-id');
+                openDetail(projId);
+                triggerCooldown();
+            } else if (el?.closest('.quiz-option')) {
+                const btn = el.closest('.quiz-option');
+                const idx = parseInt(btn.getAttribute('data-idx'));
+                const correct = parseInt(btn.getAttribute('data-ans'));
+                btn.classList.add(idx === correct ? 'correct' : 'wrong');
+                triggerCooldown();
+            } else if (!sidePanel.classList.contains('active')) {
+                const mapPoint = map.mouseEventToLatLng({ clientX: x, clientY: y });
+                Object.keys(contentData).forEach(key => {
+                    const reg = contentData[key];
+                    if (map.distance(mapPoint, L.latLng(reg.coords)) < 60000) { 
+                        openPanel(key);
+                        triggerCooldown();
+                    }
+                });
+            }
+        }
+
+        function openPanel(regionKey) {
+            currentRegionKey = regionKey;
+            const region = contentData[regionKey];
+            document.getElementById('region-name').innerText = region.name;
+            projectList.innerHTML = region.projects.map(p => `
+                <div class="project-card" data-id="${p.id}">
+                    <div class="flex items-center gap-6">
+                        <span class="text-4xl filter drop-shadow-lg">${p.icon}</span>
+                        <div>
+                            <h4 class="font-bold text-xl text-white">${p.title}</h4>
+                            <p class="text-white/40 text-sm mt-1 leading-relaxed">${p.short}</p>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+            sidePanel.classList.add('active');
+            document.body.classList.add('side-open');
+        }
+
+        function openDetail(projId) {
+            const project = contentData[currentRegionKey].projects.find(p => p.id === projId);
+            const view = document.getElementById('detail-content');
+            view.innerHTML = `
+                <div class="text-center mb-16">
+                    <span class="text-7xl block mb-8 filter drop-shadow-xl animate-bounce">${project.icon}</span>
+                    <h2 class="header-font text-5xl text-amber-400 font-bold mb-6 tracking-tight">${project.title}</h2>
+                    <div class="h-0.5 w-24 bg-amber-400/30 mx-auto"></div>
+                </div>
+                
+                <div class="mb-20">
+                    <p class="text-2xl leading-relaxed text-white/90 text-justify font-light">
+                        ${project.full}
+                    </p>
+                </div>
+                
+                <div class="p-12 bg-white/5 rounded-[2rem] border border-white/10 mb-20 shadow-2xl">
+                    <div class="flex items-center gap-3 mb-8">
+                        <div class="w-6 h-6 bg-amber-400 rounded-full flex items-center justify-center text-[10px] text-black font-black">?</div>
+                        <h4 class="header-font text-amber-400 uppercase tracking-[0.3em] text-[10px] font-bold">ความรู้จดหมายเหตุ</h4>
+                    </div>
+                    <p class="text-2xl font-bold mb-10 leading-snug">${project.quiz.q}</p>
+                    <div class="grid grid-cols-1 gap-4">
+                        ${project.quiz.options.map((opt, i) => `
+                            <button class="quiz-option header-font text-lg" data-idx="${i}" data-ans="${project.quiz.answer}">
+                                <span class="text-amber-400/30 mr-4 font-mono">${String.fromCharCode(65 + i)}</span> ${opt}
+                            </button>
+                        `).join('')}
+                    </div>
+                </div>
+                <div class="h-40"></div>
+            `;
+            detailView.classList.add('active');
+            detailScroll.scrollTop = 0;
+        }
+
+        function triggerCooldown() {
+            cooldown = true;
+            setTimeout(() => cooldown = false, 500);
+        }
+
+        const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+        hands.onResults(onResults);
+
+        const camera = new Camera(document.getElementById('input_video'), {
+            onFrame: async () => { await hands.send({image: document.getElementById('input_video')}); },
+            width: 1280, height: 720
+        });
+        camera.start();
+    </script>
+</body>
+</html>
